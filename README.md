@@ -75,3 +75,6 @@ what's opening and closing, property and money, food access and a small health s
   Drive area tiles as the Charlotte layer (`sba` items: business name, address, loan years, NAICS description; business type
   INDIVIDUAL dropped). Charlotte metro (11 counties) loaded Dec 8: 2,230 businesses, 2,467 loans. Any metro whose borrower addresses
   have been through the Census geocoder (12 footprint states + SC) can be added the same way.
+- 1.12.0: nearest districts everywhere. When you are not inside a district the app holds, Today lists the districts within 5 miles
+  (straight-line distance to the line or boundary) from `places_fgd_districts.json.gz`: the 913 current district shapes in the warehouse
+  (`internal_district_geom_current_2026_11`, 13 states), simplified to 30 m, fetched through `placesFile` and kept encrypted on the device.

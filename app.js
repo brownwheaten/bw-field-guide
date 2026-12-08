@@ -4,7 +4,7 @@
    Storefronts come from the backend in 0.02° tiles (OSM via BigQuery) and are cached on the device.
    Captures and plans live in BigQuery via the Apps Script backend; captures wait in IndexedDB until sent. */
 'use strict';
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const TZ = 'America/New_York';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -161,6 +161,41 @@ async function loadExtraIndex() {
   if (S.pos && await ensureTilesAt(S.pos.lat, S.pos.lon)) relocate();
   return true;
 }
+// nearest districts (1.12.0): every current district shape in the warehouse (913, 13 states), for "districts within 5 miles"
+async function loadDistricts() {
+  let bytes = null;
+  if (S.online && S.cfg.url) { try { bytes = await xtFetch('places_fgd_districts.json.gz'); await xtSave('places_fgd_districts.json.gz', bytes); } catch (e) { console.warn('districts file', e); bytes = null; } }
+  if (!bytes) bytes = await xtRead('places_fgd_districts.json.gz');
+  if (!bytes) return false;
+  S.dists = (await xtGunzip(bytes)).districts || [];
+  if (S.pos) relocate();
+  return true;
+}
+const NEAR_M = 8047;   // 5 miles
+function distToLines(lat, lon, L) {
+  const kx = Math.cos(lat * Math.PI / 180) * 111320, ky = 110540; let best = Infinity;
+  for (const l of L) {
+    if (l.length === 2) { best = Math.min(best, Math.hypot((l[0] - lon) * kx, (l[1] - lat) * ky)); continue; }
+    for (let i = 0; i + 3 < l.length; i += 2) {
+      const ax = (l[i] - lon) * kx, ay = (l[i + 1] - lat) * ky, bx = (l[i + 2] - lon) * kx, by = (l[i + 3] - lat) * ky;
+      const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy; let t = L2 ? -(ax * dx + ay * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+  }
+  return best;
+}
+function inFlatRing(lat, lon, r) { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1]; if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi)) c = !c; } return c; }
+function nearDistricts(lat, lon) {
+  if (!S.dists) return null;
+  const pad = 0.08, out = [];
+  for (const d of S.dists) {
+    const b = d.b; if (lon < b[0] - pad * 1.25 || lon > b[2] + pad * 1.25 || lat < b[1] - pad || lat > b[3] + pad) continue;
+    const inside = d.poly && d.l.some(r => inFlatRing(lat, lon, r));
+    const m = inside ? 0 : distToLines(lat, lon, d.l);
+    if (m <= NEAR_M) out.push({ d, m, inside });
+  }
+  return out.sort((a, b) => a.m - b.m);
+}
 async function loadExtraTile(k) {
   const m = XT.idx.tiles[k];
   let bytes = await xtRead(m.file);
@@ -249,6 +284,7 @@ function locate(lat, lon) {
   w.near = R.biz.map(b => ({ b, d: meters(lat, lon, b.lat, b.lon) })).sort((a, b) => a.d - b.d).slice(0, 5);
   w.sba = (R.sba || []).map(b => ({ b, d: meters(lat, lon, b.lat, b.lon) })).filter(x => x.d < 3000).sort((a, b) => a.d - b.d).slice(0, 5);
   w.shops = [...S.pois.values()].map(p => ({ p, d: meters(lat, lon, p.lat, p.lon) })).filter(x => x.d < 250).sort((a, b) => a.d - b.d).slice(0, 8);
+  w.nearD = w.cor ? null : nearDistricts(lat, lon);
   w.area = w.cor ? w.cor.name : (w.lens ? w.lens.place : (w.terr ? w.terr.area_name : 'Outside the mapped territory'));
   w.market = w.terr ? w.terr.market : (w.lens ? w.lens.market : '');
   return w;
@@ -302,6 +338,12 @@ function renderWhere() {
   if (!look.length) look.push(`<div class="muted small">No "what to look for" signal on this block. Note what stands out anyway.</div>`);
   $('#whereLook').innerHTML = look.join('');
   $('#whereCor').innerHTML = w.cor ? `<div class="box"><b>${esc(w.cor.name)}</b>${w.cor.org ? ' · ' + esc(w.cor.org) : ''}<br>${esc(w.cor.headline)}<br><small class="muted">${esc(w.cor.wave)} · packet ${esc(w.cor.mailed || 'not mailed')}${w.cor.follow_up_due ? ' · follow-up ' + esc(w.cor.follow_up_due) : ''}</small></div>` : '';
+  if (!w.cor && w.nearD) {
+    const nd = w.nearD, top = nd.slice(0, 5);
+    $('#whereCor').innerHTML = `<div class="box"><b>${nd.length ? `${nd.length} district${nd.length === 1 ? '' : 's'} within 5 miles` : 'No district we hold within 5 miles'}</b><br><small class="muted">You are not inside a district we hold.${nd.length > 5 ? ' Nearest 5:' : ''}</small>`
+      + top.map(x => `<div class="small">${esc(x.d.n)} · <b>${x.inside ? 'you are inside its boundary' : fmtDist(x.m)}</b></div>`).join('')
+      + `<small class="muted">Distance in a straight line to the district's line or boundary. From the 913 district shapes in the warehouse (13 states).</small></div>`;
+  } else if (!w.cor && !S.dists) $('#whereCor').innerHTML = `<div class="box small muted">Nearest districts: the district file is not on this phone yet (it downloads with signal).</div>`;
   const near = w.near.filter(n => n.d < 3000).slice(0, 3);
   $('#whereNear').innerHTML = near.length ? `<div class="eyebrow" style="margin-top:4px">Nearest borrower businesses</div>` + near.map(n =>
     `<button data-biz="${esc(n.b.ref)}"><span><b>${esc(n.b.name)}</b><br><small>${esc(n.b.address)}, ${esc(n.b.city)} · ${fmtDist(n.d)}</small></span>${mailPill(n.b)}</button>`).join('') : '';
@@ -1218,6 +1260,7 @@ async function start(index) {
   const cc = await idb.get('kv', 'cmd').catch(() => null); if (cc) { S.cmd = cc; S.cmd.stale = true; renderWaiting(); renderCal(); }
   startGps(); loadPlan(); checkBackend(); loadCaptures(); loadCommand(); loadFieldWalks(); syncSoon(1500);
   loadExtraIndex().catch(e => console.warn('extra tiles', e));
+  loadDistricts().catch(e => console.warn('districts', e));
   const v = ls.get('view'); switchView(v && v !== 'more' ? v : 'today');
 }
 
