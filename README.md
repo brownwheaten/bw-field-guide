@@ -78,3 +78,7 @@ what's opening and closing, property and money, food access and a small health s
 - 1.12.0: nearest districts everywhere. When you are not inside a district the app holds, Today lists the districts within 5 miles
   (straight-line distance to the line or boundary) from `places_fgd_districts.json.gz`: the 913 current district shapes in the warehouse
   (`internal_district_geom_current_2026_11`, 13 states), simplified to 30 m, fetched through `placesFile` and kept encrypted on the device.
+- 1.13.0: CATS scheduled trips on Places cards in the Charlotte area, labeled "scheduled trips, not riders" (weekday stop visits on
+  Nov 25, 2026 from the CATS GTFS schedule; CATS publishes no boardings by stop). The transit file carries a `gtfs` section any
+  agency can be added to; SEPTA, MBTA and PATH entries are unchanged. NC and SC now also have food files (SNAP store openings and
+  closings 2005 to Nov 13, 2026, and the SNAP gap).

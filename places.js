@@ -8,7 +8,7 @@
   const C = window.BWPlacesCore;
   const RC = window.BWPlacesRecords;   // places-records.js (phase 2): Philadelphia address records
   const WK = window.BWPlacesWork;      // places-work.js (phase 2b): jobs and commuting, transit, food extras
-  const PV = '1.5.0';
+  const PV = '1.6.0';
   let X = null;                       // context from app.js: { S, api, idb, esc, toast }
   const P = { mem: {}, tracts: {}, geo: {}, zgeo: {}, cmpCache: {}, meeting: '', expect: {}, pins: [], place: null, map: null, status: {}, busy: new Map(), radius: 805 };
   const ST_FIPS = { '09': 'CT', '10': 'DE', '24': 'MD', '25': 'MA', '34': 'NJ', '36': 'NY', '37': 'NC', '42': 'PA', '44': 'RI', '45': 'SC' };
@@ -921,6 +921,7 @@
       W2.septa = (anyPhl || (pl.area && pl.area.kind === 'district')) ? WK.septaSelect(T, sel) : null;
       W2.stations = WK.stationsSelect(T, sel, sel.kind === 'line' || sel.kind === 'radius' ? 800 : 0);
       W2.mbta = pl.rows && pl.rows.some(r => r[0].startsWith('25')) ? WK.mbtaBusSelect(T, sel) : null;
+      W2.gtfs = Object.entries(T.gtfs || {}).map(([k, A]) => Object.assign({ key: k, label: A.label, doc: A.doc }, WK.gtfsSelect(A, sel))).filter(g => g.stops);
       W2.transitDocs = { septa: T.septa.season, mbta: T.mbta.doc, path: T.path.doc, mbtaPlaced: T.mbta.bus_placed_share };
     } catch (e) { W2.err.transit = e.message || String(e); }
   }
@@ -996,7 +997,10 @@
       + note(`Stations ${esc(sel.words)} are counted here${sel.kind === 'line' || sel.kind === 'radius' ? '; stations within 800 m are listed as nearby' : ''}. Their counts come from other files and seasons than the stop counts${st.in.concat(st.near).some(x => x.kind === 'rail_undated') ? ' (the SEPTA station layer carries no date)' : ''}, so they are listed beside the stops and never added to them (CL-28).`);
     if (W2.mbta && (W2.mbta.stops || pl.rows.some(r => r[0].startsWith('25')))) out += tableH('MBTA bus (fall 2025)', `<tr><th>Weekday boardings at MBTA bus stops<small>${esc(sel.words)}; Monday to Thursday average</small></th><td class="num">${cnt(W2.mbta.ons)}</td><td></td><td></td><td class="small muted">at ${cnt(W2.mbta.stops)} stops · routes ${esc(W2.mbta.routes.slice(0, 10).join(', '))}</td></tr>`)
       + note(`MBTA stop locations come from OpenStreetMap, matched by stop id and name: ${Math.round((W2.transitDocs.mbtaPlaced || 0) * 100)}% of weekday bus boardings are placed; busway berths are placed at their station; the rest are left out, so this can undercount.`);
-    if (!s && !st.in.length && !(W2.mbta && W2.mbta.stops)) out += notHeld('Transit', 'no SEPTA, MBTA or PATH stop or station held here (only those three are loaded: not NJ Transit, the MTA or Charlotte CATS)');
+    for (const g of (W2.gtfs || [])) out += tableH(`${g.label}: scheduled trips, not riders`, `<tr><th>Scheduled weekday trips at stops<small>${esc(sel.words)}; stop visits on one weekday</small></th><td class="num">${cnt(g.trips)}</td><td></td><td></td><td class="small muted">at ${cnt(g.stops)} stop${g.stops === 1 ? '' : 's'}${g.maxRoutes ? ` · up to ${cnt(g.maxRoutes)} route${g.maxRoutes === 1 ? '' : 's'} at one stop` : ''}</td></tr>`
+      + (M || !g.top ? '' : `<tr><th>Busiest stop by scheduled trips</th><td class="num">${cnt(g.top.tr)}</td><td></td><td></td><td class="small muted">${esc(g.top.nm)}</td></tr>`))
+      + note(`${esc(g.doc)} A trip count says how often service calls, not how many people board.`);
+    if (!s && !st.in.length && !(W2.mbta && W2.mbta.stops) && !(W2.gtfs || []).length) out += notHeld('Transit', 'no stop or station held here (loaded: SEPTA, MBTA and PATH ridership; CATS scheduled trips)');
     return out;
   }
 

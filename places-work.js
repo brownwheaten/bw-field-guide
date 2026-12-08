@@ -161,6 +161,19 @@
     return { ons: Math.round(ons), stops: n, routes: [...routes].sort(), topStopShare: ons ? top / ons : 0 };
   }
 
+  /** scheduled weekday stop visits from a GTFS schedule (CATS, Dec 2026): any agency in T.gtfs. Trips, never riders. */
+  function gtfsSelect(A, sel) {
+    const inT = sel.kind === 'tracts' ? new Set(sel.tracts) : null; let trips = 0, n = 0, top = null, maxR = 0;
+    for (const x of A.stops) {
+      if (x.la === null) continue; let ok = false;
+      if (sel.kind === 'line') ok = distToLine(x.la, x.lo, sel.geom) <= 60;
+      else if (sel.kind === 'tracts') ok = inT.has(x.t);
+      else if (sel.kind === 'radius') ok = meters(sel.lat, sel.lon, x.la, x.lo) <= sel.r;
+      if (!ok) continue; trips += x.tr; n++; maxR = Math.max(maxR, x.nr || 0); if (!top || x.tr > top.tr) top = x;
+    }
+    return { trips, stops: n, top, maxRoutes: maxR };
+  }
+
   // ---------------------------------------------------------------- SNAP store history
   const GROUPS = { s: 'Supermarkets and super stores', g: 'Grocery stores', c: 'Convenience stores', p: 'Specialty stores', o: 'Combination and other', f: 'Farmers markets' };
   function parseHist(v) {
@@ -209,7 +222,7 @@
   }
 
   const Work = { BAND_KM, BAND_LABEL, SECTORS, EARN, AGE, GROUPS, meters, distToLine, jobsIndex, jobsArea, shareWithin, medianBand, daytime, countyWac,
-    septaSelect, stationsSelect, mbtaBusSelect, parseHist, snapHistory, steady, gapSum, propMoe, rss, VERSION: '2b.1.0' };
+    septaSelect, stationsSelect, mbtaBusSelect, gtfsSelect, parseHist, snapHistory, steady, gapSum, propMoe, rss, VERSION: '2b.1.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = Work;
   else root.BWPlacesWork = Work;
 })(typeof window !== 'undefined' ? window : globalThis);
