@@ -4,7 +4,7 @@
    Storefronts come from the backend in 0.02° tiles (OSM via BigQuery) and are cached on the device.
    Captures and plans live in BigQuery via the Apps Script backend; captures wait in IndexedDB until sent. */
 'use strict';
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.10.1';
 const TZ = 'America/New_York';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -25,6 +25,7 @@ const TAG_COLORS = {
 const WALK_COLORS = { A: '#E8590C', B: '#C2255C', C: '#7048E8', D: '#0B7285', E: '#2B8A3E', F: '#5C3B1E' };
 const CARRY = ['Business cards', 'Leave-behinds (general)', 'Leave-behinds (Philly)', 'NFC tap card', 'Phone charged', 'Pen'];
 const POI_DEG = 0.02;
+const POI_EMPTY_BEFORE = Date.parse('2026-12-08T16:00:00Z');
 
 // ---------------- crypto ----------------
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -217,7 +218,10 @@ async function loadPoiTile(x, y, { force = false } = {}) {
   if (S.poiLoading.has(k)) return S.poiLoading.get(k);
   const p = (async () => {
     const cached = await idb.get('kv', 'poi:' + k).catch(() => null);
-    if (cached && !force) { addPois(cached.pois); S.poiTiles.add(k); if (Date.now() - cached.t < 30 * 864e5 || !S.online) return; }
+    // an empty tile is asked again after a day (a new metro may have been loaded: storefronts are added by metro on demand);
+    // empty tiles saved before the Charlotte load (Dec 8, 2026) are asked again now
+    const keep = cached && (cached.pois.length ? Date.now() - cached.t < 30 * 864e5 : (cached.t > POI_EMPTY_BEFORE && Date.now() - cached.t < 864e5));
+    if (cached && !force) { addPois(cached.pois); S.poiTiles.add(k); if (keep || !S.online) return; }
     if (!S.cfg.url || !S.online) return;
     const r = await api('pois', { x, y }, 30000);
     await idb.put('kv', { t: Date.now(), pois: r.pois }, 'poi:' + k);

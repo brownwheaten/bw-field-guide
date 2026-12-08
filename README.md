@@ -68,3 +68,6 @@ what's opening and closing, property and money, food access and a small health s
   inside the state box the meta lists. Job flows, food history (openings, closings, SNAP gap), local food points, the decade change, WIC and
   school meals, transit and the Philadelphia records are not held for NC and SC: those rows say "not held" (a file the meta does not list is
   never requested). Data status has Save NC and Save SC.
+- 1.10.1: storefronts for any metro on demand. `CALL national_insights.fg_osm_add_metro(name, west, south, east, north)` appends that box's
+  OpenStreetMap places (same categories as the corridor build) to `fg_osm_pois`; the backend needs no change. Charlotte metro loaded Dec 8
+  (8,629 places). Empty storefront tiles saved on a device are asked again after a day, so a newly loaded metro shows up.
