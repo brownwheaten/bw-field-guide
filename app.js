@@ -4,7 +4,7 @@
    Storefronts come from the backend in 0.02° tiles (OSM via BigQuery) and are cached on the device.
    Captures and plans live in BigQuery via the Apps Script backend; captures wait in IndexedDB until sent. */
 'use strict';
-const APP_VERSION = '1.9.1';
+const APP_VERSION = '1.10.0';
 const TZ = 'America/New_York';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -125,12 +125,59 @@ function tileKeysInBox(w, s, e, n) {
   for (let x = Math.floor(w / T); x <= Math.floor(e / T); x++) for (let y = Math.floor(s / T); y <= Math.floor(n / T); y++) keys.push(x + '_' + y);
   return keys.filter(k => S.ref.tileSet.has(k));
 }
+// ---------------- extra area tiles (app 1.10.0, Dec 2026): Charlotte (NC + York/Lancaster SC) and the NC/SC districts.
+// Same shapes as tiles/*.enc, but served like the Places snapshot files: gzip JSON in the owner's Drive folder, fetched through the
+// backend action placesFile by a signed-in device and kept on this device encrypted with the device key. Not in this public repository.
+const XT = { idx: null, key: null };
+async function xtKey() {
+  if (XT.key) return XT.key;
+  const raw = await idb.get('kv', 'k').catch(() => null); if (!raw) return null;
+  XT.key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return XT.key;
+}
+async function xtGunzip(bytes) { return JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()); }
+async function xtHex(bytes) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join(''); }
+async function xtSave(name, bytes) {
+  const key = await xtKey(); if (!key) return;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  await idb.put('kv', { iv, ct, t: Date.now() }, 'xt:' + name).catch(() => { });
+}
+async function xtRead(name) {
+  const rec = await idb.get('kv', 'xt:' + name).catch(() => null); if (!rec) return null;
+  const key = await xtKey(); if (!key) return null;
+  try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, key, rec.ct)); }
+  catch (e) { await idb.del('kv', 'xt:' + name).catch(() => { }); return null; }   // saved under an older key: fetch again
+}
+async function xtFetch(name) { const r = await api('placesFile', { name }, 60000); return b64d(r.b64); }
+async function loadExtraIndex() {
+  let bytes = null;
+  if (S.online && S.cfg.url) { try { bytes = await xtFetch('places_fgt_index.json.gz'); await xtSave('places_fgt_index.json.gz', bytes); } catch (e) { console.warn('extra tiles index', e); bytes = null; } }
+  if (!bytes) bytes = await xtRead('places_fgt_index.json.gz');
+  if (!bytes) return false;
+  XT.idx = await xtGunzip(bytes);
+  for (const k of Object.keys(XT.idx.tiles || {})) S.ref.tileSet.add(k);
+  if (S.pos && await ensureTilesAt(S.pos.lat, S.pos.lon)) relocate();
+  return true;
+}
+async function loadExtraTile(k) {
+  const m = XT.idx.tiles[k];
+  let bytes = await xtRead(m.file);
+  if (bytes && await xtHex(bytes) !== m.sha256) bytes = null;
+  if (!bytes) {
+    bytes = await xtFetch(m.file);
+    if (await xtHex(bytes) !== m.sha256) throw new Error('tile_out_of_date: ' + m.file);
+    await xtSave(m.file, bytes);
+  }
+  return xtGunzip(bytes);
+}
+
 async function loadTile(k) {
   if (S.tilesLoaded.has(k)) return;
   if (S.tilesLoading.has(k)) return S.tilesLoading.get(k);
   const p = (async () => {
-    const j = await fetchJson('tiles/' + k + '.enc?v=' + S.ref.built);
-    const t = await openBox(j);
+    const t = (XT.idx && XT.idx.tiles && XT.idx.tiles[k]) ? await loadExtraTile(k)
+      : await openBox(await fetchJson('tiles/' + k + '.enc?v=' + S.ref.built));
     const added = { lens: [], cor: [], terr: [] };
     for (const kind of ['lens', 'cor', 'terr']) for (const it of t[kind] || []) {
       if (S.ids.has(it.id)) continue; S.ids.add(it.id); S.ref[kind].push(it); added[kind].push(it);
@@ -1069,7 +1116,7 @@ let placesLoading = null;
 function loadScript(src) { return new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(el); }); }
 async function openPlaces() {
   try {
-    if (!window.BWPlaces) { placesLoading = placesLoading || loadScript('places-core.js?v=6').then(() => loadScript('places-records.js?v=6')).then(() => loadScript('places-work.js?v=6')).then(() => loadScript('places.js?v=6')); await placesLoading; }
+    if (!window.BWPlaces) { placesLoading = placesLoading || loadScript('places-core.js?v=6').then(() => loadScript('places-records.js?v=6')).then(() => loadScript('places-work.js?v=6')).then(() => loadScript('places.js?v=7')); await placesLoading; }
     await window.BWPlaces.open({ S, api, idb, esc, toast });
   } catch (e) { console.warn('places', e); placesLoading = null; $('#placesRoot').innerHTML = '<div class="card"><b>Places could not load.</b><p class="muted small">' + esc(e.message) + '. The other tabs are unaffected.</p></div>'; }
 }
@@ -1140,6 +1187,7 @@ async function start(index) {
   renderCarry();
   const cc = await idb.get('kv', 'cmd').catch(() => null); if (cc) { S.cmd = cc; S.cmd.stale = true; renderWaiting(); renderCal(); }
   startGps(); loadPlan(); checkBackend(); loadCaptures(); loadCommand(); loadFieldWalks(); syncSoon(1500);
+  loadExtraIndex().catch(e => console.warn('extra tiles', e));
   const v = ls.get('view'); switchView(v && v !== 'more' ? v : 'today');
 }
 

@@ -57,3 +57,14 @@ what's opening and closing, property and money, food access and a small health s
 - Owner names: only non-individual owners (firms, institutions, government) are named; individuals read "Private owner (individual)", with
   the parcel count kept. Names are stripped when the snapshot is built, so they never reach a device. Each listed owner and each Philadelphia
   address links to the City's property site by OPA account number (no name in the link).
+
+## Charlotte trip (app 1.10.0, Dec 2026)
+
+- Today tab: extra area tiles for the Charlotte metro (Mecklenburg and the surrounding NC counties, York and Lancaster SC) and the 135 NC and
+  6 SC districts as corridors. They are not in this repository: they sit in the owner's Drive folder beside the Places snapshot files
+  (`places_fgt_index.json.gz`, `places_fgt_<x>_<y>.json.gz`), are fetched through the backend action `placesFile` by a signed-in device and are
+  kept on the device encrypted with the device key. The index is read when the app starts; `tiles/*.enc` are unchanged.
+- Places tab: NC (37) and SC (45) tract and outline files and county entries. "Here" fetches a state that is not saved when the point falls
+  inside the state box the meta lists. Job flows, food history (openings, closings, SNAP gap), local food points, the decade change, WIC and
+  school meals, transit and the Philadelphia records are not held for NC and SC: those rows say "not held" (a file the meta does not list is
+  never requested). Data status has Save NC and Save SC.

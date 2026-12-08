@@ -8,10 +8,12 @@
   const C = window.BWPlacesCore;
   const RC = window.BWPlacesRecords;   // places-records.js (phase 2): Philadelphia address records
   const WK = window.BWPlacesWork;      // places-work.js (phase 2b): jobs and commuting, transit, food extras
-  const PV = '1.4.1';
+  const PV = '1.5.0';
   let X = null;                       // context from app.js: { S, api, idb, esc, toast }
   const P = { mem: {}, tracts: {}, geo: {}, zgeo: {}, cmpCache: {}, meeting: '', expect: {}, pins: [], place: null, map: null, status: {}, busy: new Map(), radius: 805 };
-  const ST_FIPS = { '09': 'CT', '10': 'DE', '24': 'MD', '25': 'MA', '34': 'NJ', '36': 'NY', '42': 'PA', '44': 'RI' };
+  const ST_FIPS = { '09': 'CT', '10': 'DE', '24': 'MD', '25': 'MA', '34': 'NJ', '36': 'NY', '37': 'NC', '42': 'PA', '44': 'RI', '45': 'SC' };
+  /** is this file in the list Drive holds? (a state added later, NC and SC in Dec 2026, has tracts and outlines but no jobs or food file) */
+  const listed = (name) => !Object.keys(P.expect || {}).length || !!P.expect[name];
   const HOME = ['PA', 'NJ', 'DE'];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const $ = (s, el = document) => el.querySelector(s);
@@ -331,6 +333,9 @@
     const sts = new Set(Object.keys(P.tracts));
     for (const st of Object.values(ST_FIPS)) if (await haveLocal(`places_tracts_${st}.json.gz`)) sts.add(st);
     if (!sts.size && navigator.onLine) for (const s of HOME) sts.add(s);
+    // a state not saved on the device is fetched when the point falls inside its box (the meta lists a bbox for NC and SC)
+    if (navigator.onLine || devSrc()) { const m = await metaFile().catch(() => null);
+      for (const [ab, v] of Object.entries((m && m.states) || {})) if (v.bbox && lon >= v.bbox[0] && lat >= v.bbox[1] && lon <= v.bbox[2] && lat <= v.bbox[3]) sts.add(ab); }
     const ts = [];
     for (const st of sts) { let T; try { T = await tractsFor(st); } catch (e) { continue; } const la = T.ci.lat, lo = T.ci.lon;
       for (const row of T.rows) if (row[la] !== null && Math.abs(row[la] - lat) < 0.05 && meters(lat, lon, row[la], row[lo]) <= r) ts.push(row[0]); }
@@ -801,7 +806,7 @@
     const s = storeRows(pl); const full = (s.sup || 0) > 0; const per = W.pop_e ? (s.n || 0) / W.pop_e * 1000 : null;
     body += table('Stores', `<tr><th>SNAP stores per 1,000 residents</th><td class="num">${per !== null ? per.toFixed(1) : '–'}</td><td></td><td></td><td class="small muted">${cnt(s.n)} stores; a full-line store (supermarket or super store) ${full ? 'is' : 'is <b>not</b>'} present</td></tr>`
       + (pl.kind === 'zip' ? '' : (() => { const r = rangeOf(pl, 'sm_mi'); return `<tr><th>Distance to the nearest supermarket<small>from the tract's center</small></th><td class="num">${r ? (r[0] === r[1] ? r[0].toFixed(2) : r[0].toFixed(2) + '–' + r[1].toFixed(2)) + ' mi' : '–'}</td><td></td><td></td><td class="small muted">${r ? r[2] + ' tract' + (r[2] > 1 ? 's' : '') : ''}</td></tr>`; })())
-      + (pl.kind === 'zip' ? '' : `<tr><th>Local food points<small>farmers markets, CSAs, food hubs, on-farm markets</small></th><td class="num">${cnt(W.lf || 0)}</td><td></td><td></td><td class="small muted">${cnt(W.lf_snap || 0)} take SNAP · ${cnt(W.lf_wic || 0)} WIC · ${cnt(W.lf_fmnp || 0)} market coupons</td></tr>`));
+      + (pl.kind === 'zip' ? '' : `<tr><th>Local food points<small>farmers markets, CSAs, food hubs, on-farm markets</small></th>${pl.rows.every(r => r[pl.ci('lf')] === null || r[pl.ci('lf')] === undefined) ? '<td class="num muted">–</td><td></td><td></td><td class="small muted">not held for this state</td></tr>' : `<td class="num">${cnt(W.lf || 0)}</td><td></td><td></td><td class="small muted">${cnt(W.lf_snap || 0)} take SNAP · ${cnt(W.lf_wic || 0)} WIC · ${cnt(W.lf_fmnp || 0)} market coupons</td></tr>`}`));
     if (pl.kind !== 'zip') {
       // SRAM shares are stored as percents (0 to 100)
       const r = (c) => { const x = rangeOf(pl, c); return x ? (x[0] === x[1] ? pct1(x[0] / 100) : `${pct1(x[0] / 100)}–${pct1(x[1] / 100)}`) : '–'; };
@@ -875,7 +880,7 @@
     if (pl.kind !== 'zip' && pl.rows && pl.rows.length) {
       const sts = [...new Set(pl.rows.map(r => ST_FIPS[r[0].slice(0, 2)]).filter(Boolean))];
       try {
-        const files = {}; for (const st of sts) files[st] = await jobsFor(st);
+        const files = {}; for (const st of sts) { if (!listed(`places_jobs_${st}.json.gz`)) throw new Error('not_held'); files[st] = await jobsFor(st); }
         const ix = WK.jobsIndex(files); const pos = {}; const la = pl.ci('lat'), lo = pl.ci('lon');
         for (const r of pl.rows) if (r[la] !== null && r[la] !== undefined) pos[r[0]] = [r[la], r[lo]];
         const names = {}; for (const st of sts) { const T = P.tracts[st]; if (T) for (const [t, m] of Object.entries(T.meta)) if (m.n) names[t] = m.n; }
@@ -884,7 +889,7 @@
         W2.day = W2.J ? WK.daytime(pl.W.pop_e, pl.W.pop_m, W2.J) : null;
       } catch (e) { W2.err.jobs = e.message || String(e); }
       try {
-        const ids = pl.rows.map(r => r[0]); const F = {}; for (const st of sts) F[st] = await foodFor(st);
+        const ids = pl.rows.map(r => r[0]); const F = {}; for (const st of sts) { if (!listed(`places_food_${st}.json.gz`)) throw new Error('not_held'); F[st] = await foodFor(st); }
         const hist = Object.assign({}, ...Object.values(F).map(f => f.snap_hist)), gap = Object.assign({}, ...Object.values(F).map(f => f.gap));
         W2.snap = WK.snapHistory(hist, ids); W2.gap = WK.gapSum(gap, ids);
         const cmpIds = Object.keys(gap).filter(t => t.startsWith(pl.cty)); W2.gapCmp = WK.gapSum(gap, cmpIds);
@@ -962,7 +967,7 @@
         body += tableH('Daytime estimate (internal)', r3) + note(`Method: residents plus everyone whose job is based here, less residents who hold a job (wherever it is). People who live and work here cancel out, so this equals residents + in-commuters − out-commuters. ${d.inCommuters !== undefined ? 'The in and out counts are exact here: every tract of this area is within 5 km of the others, and B+W holds every flow between tracts that close.' : 'In and out counts are shown only where every tract of the area is within 5 km of the others (the flows held exactly).'} The ± is the survey margin on residents only; LODES has none. It mixes a survey (2020–24) with job records (${J.year || ''}), counts jobs rather than people, leaves out the self-employed, students and visitors: a B+W estimate, never a sheet figure.`);
       }
       if (J.missing.length) body += note(`${J.missing.length} tract${J.missing.length > 1 ? 's have' : ' has'} no LODES row and ${J.missing.length > 1 ? 'are' : 'is'} left out.`);
-    } else if (pl.kind !== 'zip') body += notHeld('Where workers live and residents work', W2.err.jobs ? `the jobs file is not on this device (${whyFail({ message: W2.err.jobs })}); save it in Data status` : 'not held for these tracts');
+    } else if (pl.kind !== 'zip') body += notHeld('Where workers live and residents work', W2.err.jobs === 'not_held' ? 'not held for this state (job flows are loaded for the eight home and trip states only; jobs by sector above are held)' : W2.err.jobs ? `the jobs file is not on this device (${whyFail({ message: W2.err.jobs })}); save it in Data status` : 'not held for these tracts');
     /* ZIP: the phase 1 "jobs based here" line above already says jobs are held by tract */
     body += transitBlock(pl);
     return body;
@@ -991,12 +996,13 @@
       + note(`Stations ${esc(sel.words)} are counted here${sel.kind === 'line' || sel.kind === 'radius' ? '; stations within 800 m are listed as nearby' : ''}. Their counts come from other files and seasons than the stop counts${st.in.concat(st.near).some(x => x.kind === 'rail_undated') ? ' (the SEPTA station layer carries no date)' : ''}, so they are listed beside the stops and never added to them (CL-28).`);
     if (W2.mbta && (W2.mbta.stops || pl.rows.some(r => r[0].startsWith('25')))) out += tableH('MBTA bus (fall 2025)', `<tr><th>Weekday boardings at MBTA bus stops<small>${esc(sel.words)}; Monday to Thursday average</small></th><td class="num">${cnt(W2.mbta.ons)}</td><td></td><td></td><td class="small muted">at ${cnt(W2.mbta.stops)} stops · routes ${esc(W2.mbta.routes.slice(0, 10).join(', '))}</td></tr>`)
       + note(`MBTA stop locations come from OpenStreetMap, matched by stop id and name: ${Math.round((W2.transitDocs.mbtaPlaced || 0) * 100)}% of weekday bus boardings are placed; busway berths are placed at their station; the rest are left out, so this can undercount.`);
-    if (!s && !st.in.length && !(W2.mbta && W2.mbta.stops)) out += notHeld('Transit', 'no SEPTA, MBTA or PATH stop or station held here (NJ Transit and the MTA are not loaded)');
+    if (!s && !st.in.length && !(W2.mbta && W2.mbta.stops)) out += notHeld('Transit', 'no SEPTA, MBTA or PATH stop or station held here (only those three are loaded: not NJ Transit, the MTA or Charlotte CATS)');
     return out;
   }
 
   function snapHistBlock(pl) {
     const W2 = pl.wk || { err: {} }; const h = W2.snap; const M = P.meeting;
+    if (!h && W2.err.food === 'not_held') return note('Store openings and closings by year and the SNAP gap: not held for this state.');
     if (!h) return note(W2.err.food ? `Store openings and closings: the food file is not on this device (${esc(whyFail({ message: W2.err.food }))}).` : '');
     if (!h.held) return notHeld('SNAP store openings and closings', 'no SNAP-authorized store has been recorded here since 2005');
     const Y = [2021, 2022, 2023, 2024, 2025]; const st = WK.steady(Y.map(y => h.open[y]));
@@ -1108,12 +1114,12 @@
     const src = devSrc() ? `developer folder (${esc(devSrc())})` : (X.S.cfg.url ? 'B+W backend (Google Drive)' : 'no backend set');
     box.innerHTML = `<p class="small">Files built ${esc(meta ? meta.built : '?')}${meta && meta.rev ? ` · revision ${esc(meta.rev)}` : ''} · source: ${src} · ${navigator.onLine ? 'online' : '<b>offline</b>'}${older ? ` · <b>${older} saved file${older > 1 ? 's are' : ' is'} older than Drive</b>` : ''}</p>
       <div class="pl-row"><button class="btn" id="plHome">Save home pack (PA, NJ, DE, Philadelphia records)</button></div>
-      <div class="pl-row">${['MA', 'RI', 'CT', 'NY', 'MD'].map(s => `<button class="btn ghost" data-trip="${s}">Save ${s}</button>`).join('')}</div>
+      <div class="pl-row">${['MA', 'RI', 'CT', 'NY', 'MD', 'NC', 'SC'].map(s => `<button class="btn ghost" data-trip="${s}">Save ${s}</button>`).join('')}</div>
       <div class="pl-row"><button class="btn ghost" id="plRefresh">Re-download everything saved</button></div>
       <div class="pl-tw"><table class="pl-t pl-files"><tbody>${rows.join('')}</tbody></table></div>
       <p class="muted small">iPhones and iPads can clear saved files when storage runs low. Check this list before leaving Wi-Fi.</p>`;
     $('#plHome').onclick = () => savePack(HOME_FILES());
-    box.querySelectorAll('[data-trip]').forEach(b => b.onclick = () => savePack(stateFiles(b.dataset.trip)));
+    box.querySelectorAll('[data-trip]').forEach(b => b.onclick = () => savePack(stateFiles(b.dataset.trip).filter(listed)));
     // every saved file, the meta first (so the list is current), then the rest
     $('#plRefresh').onclick = async () => { const saved = ['places_meta.json.gz']; for (const f of files) if (f !== 'places_meta.json.gz' && await haveLocal(f)) saved.push(f); await savePack(saved, true); };
   }
