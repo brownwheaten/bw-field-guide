@@ -82,3 +82,6 @@ what's opening and closing, property and money, food access and a small health s
   Nov 25, 2026 from the CATS GTFS schedule; CATS publishes no boardings by stop). The transit file carries a `gtfs` section any
   agency can be added to; SEPTA, MBTA and PATH entries are unchanged. NC and SC now also have food files (SNAP store openings and
   closings 2005 to Nov 13, 2026, and the SNAP gap).
+- 1.14.0: Mecklenburg County records on Places cards (Charlotte): property records by use with assessed value, last recorded sale
+  by year, and building permits by year from the County's new (Accela, 2024 on) and old (2021 to Oct 2026) systems, shown as separate
+  rows and never added. Counted by 2020 tract from `places_recs_NC.json.gz` (saved with NC). No owner names are held.

@@ -286,6 +286,7 @@
     try {
       const pl = await build(); P.place = pl;
       await attachRecords(pl);
+      await attachMeck(pl);
       await attachWork(pl);
       if (pl.kind !== 'radius') ls.set('places_last', JSON.stringify({ id: pl.id, kind: pl.kind, tracts: pl.tracts, zip: pl.zip, name: pl.name, sub: pl.sub, area: pl.area ? { id: pl.area.id } : null }));
       await render(pl);
@@ -661,6 +662,68 @@
   const monthDay = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
   const gateTag = (g) => (!g || g === 'pass' || P.meeting) ? '' : `<span class="pl-tag">${esc(g.replace(/^FAIL: /, 'not for a sheet: ').replace(/^hold the year to date: /, 'year to date under 90% of last year: '))}</span>`;
   const recRow = (label, fig, rest, opts = {}) => (opts.internal && P.meeting) ? '' : `<tr class="${opts.internal ? 'pl-int' : ''}"><th>${esc(label)}${opts.note && !P.meeting ? `<small>${esc(opts.note)}</small>` : ''}</th><td class="num">${fig}</td><td></td><td></td><td>${rest || ''}</td></tr>`;
+  // ---------------------------------------------------------------- Mecklenburg County records (Charlotte), 1.14.0
+  // property, last sales and permits, counted by 2020 census tract (places_recs_NC); owner names are not held for Mecklenburg
+  async function attachMeck(pl) {
+    pl.mk = null; pl.mkErr = null;
+    if (pl.kind === 'zip' || !pl.rows || !pl.rows.length) return;
+    const ids = pl.rows.map(r => r[0]); const inC = ids.filter(t => t.startsWith('37119'));
+    if (!inC.length) return;
+    if (!listed('places_recs_NC.json.gz')) { pl.mkErr = 'not_held'; return; }
+    try { const D = (await getFile('places_recs_NC.json.gz')).data; pl.mk = mkSum(D, inC); pl.mk.out = ids.length - inC.length; pl.mk.as_of = D.as_of; }
+    catch (e) { pl.mkErr = e.message || String(e); }
+  }
+  function mkSum(D, ids) {
+    const o = { tracts: 0, n: 0, v: 0, res: 0, rv: 0, apt: 0, av: 0, biz: 0, bv: 0, oth: 0, s: {}, a: {}, l: {}, meds: {} };
+    for (const t of ids) {
+      const x = D.tracts[t]; if (!x) continue; o.tracts++;
+      for (const k of ['n', 'v', 'res', 'rv', 'apt', 'av', 'biz', 'bv', 'oth']) o[k] += x[k] || 0;
+      for (const [y, d, db] of x.s || []) { const c = (o.s[y] ||= [0, 0]); c[0] += d; c[1] += db; }
+      for (const [y, n, com, nw] of x.a || []) { const c = (o.a[y] ||= [0, 0, 0]); c[0] += n; c[1] += com; c[2] += nw || 0; }
+      for (const [y, n, com] of x.l || []) { const c = (o.l[y] ||= [0, 0]); c[0] += n; c[1] += com; }
+    }
+    // medians cannot be combined across tracts: shown for a single tract only
+    if (ids.length === 1 && D.tracts[ids[0]]) for (const [y, , , med] of D.tracts[ids[0]].s || []) if (med) o.meds[y] = med;
+    return o;
+  }
+  function mkWhere(pl) {
+    const m = pl.mk; let w = m.tracts === 1 ? 'in this tract' : `in these ${m.tracts} tracts`;
+    return w;
+  }
+  function mkNotes(pl) {
+    const m = pl.mk; const out = [];
+    if (pl.kind === 'radius') out.push('Counted by the census tracts above, not the true circle.');
+    if (pl.area && pl.area.kind === 'district') out.push('Counted by the tracts the district touches, not its boundary: read these as the district\'s surroundings.');
+    if (m.out) out.push(`${m.out} tract${m.out > 1 ? 's' : ''} outside Mecklenburg County ${m.out > 1 ? 'are' : 'is'} not counted.`);
+    return out;
+  }
+  function mkPermits(pl) {
+    const m = pl.mk; const A = [2024, 2025, 2026], L = [2021, 2022, 2023, 2024, 2025, 2026];
+    const yr = (o, i, ys) => ys.map(y => `${y}: <b>${cnt(o[y] ? o[y][i] : 0)}</b>`).join(' · ');
+    const rows = `<tr><th>Permits, County's new system<small>Accela, Jan 2024 to ${esc(fileDate(m.as_of.permits_new))}</small></th><td colspan="4">${yr(m.a, 0, A)}</td></tr>`
+      + `<tr><th>…commercial</th><td colspan="4">${yr(m.a, 1, A)}</td></tr>`
+      + `<tr><th>…new construction</th><td colspan="4">${yr(m.a, 2, A)}</td></tr>`
+      + `<tr><th>Permits, County's old system<small>2021 to ${esc(fileDate(m.as_of.permits_old))}</small></th><td colspan="4">${yr(m.l, 0, L)}</td></tr>`
+      + `<tr><th>…commercial</th><td colspan="4">${yr(m.l, 1, L)}</td></tr>`;
+    return table(`Mecklenburg County permits, ${mkWhere(pl)}`, rows)
+      + note(['The County moved from its old permit system to Accela during 2024 and 2025, so those years sit partly in each row. The new system issues about twice as many permits a year as the old one did, probably a different counting unit (not yet checked): never add the two rows, and never read the switch as growth.',
+        'Old-system permits are placed by parcel number (96% placed); new-system permits by their own map point. The latest year is part of a year.', ...mkNotes(pl)].join(' '));
+  }
+  function mkMoney(pl) {
+    const m = pl.mk; const big = (v) => C.usdBig ? C.usdBig(v) : usd(v);
+    const r = (l, n, v) => `<tr><th>${esc(l)}</th><td class="num">${cnt(n)}</td><td></td><td></td><td class="small muted">${v !== null ? 'assessed value ' + big(v) : ''}</td></tr>`;
+    const SY = [2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
+    const meds = Object.keys(m.meds).length ? `<div class="small muted">median price, single-property deeds: ${SY.filter(y => m.meds[y]).map(y => `${y} ${big(m.meds[y])}`).join(' · ')}</div>` : '';
+    const rows = r('Property records (tax accounts)', m.n, m.v)
+      + r('Homes: houses, townhouses, condos, small multifamily', m.res, m.rv)
+      + r('Apartment properties', m.apt, m.av)
+      + r('Commercial and industrial', m.biz, m.bv)
+      + r('Other: public, church, school, common area, vacant, farm', m.oth, null)
+      + `<tr><th>Last sale recorded in…<small>deeds over $1,000, one count per deed</small></th><td colspan="4">${SY.map(y => `${y}: <b>${cnt(m.s[y] ? m.s[y][0] : 0)}</b>`).join(' · ')}${meds}</td></tr>`
+      + `<tr><th>…including a commercial or industrial property</th><td colspan="4">${SY.map(y => `${y}: <b>${cnt(m.s[y] ? m.s[y][1] : 0)}</b>`).join(' · ')}</td></tr>`;
+    return table(`Mecklenburg County property records, ${mkWhere(pl)}`, rows)
+      + note([`County tax parcels with assessed values, file of ${esc(fileDate(m.as_of.parcels))}. Each property keeps only its most recent sale, so earlier years are undercounted (a property sold in 2019 and again in 2024 counts only in 2024): read the sales row as "last sold", never as a sales trend. Owner names are not held for Mecklenburg.`, ...mkNotes(pl)].join(' '));
+  }
   const fileDate = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '';
   const Y5 = [2021, 2022, 2023, 2024, 2025];
 
@@ -764,7 +827,9 @@
       // inflated sector counts (review defect 6). Restore once the data thread corrects the view.
       body += table(`Business locations in ZIP ${pl.zip} (labeled as the ZIP)`, `<tr><th>Locations by year</th><td colspan="4">${cbp.map(([y, n]) => `${y}: <b>${cnt(n)}</b>`).join(' · ') || '–'}</td></tr>`)
         + note('County Business Patterns. The ZIP is a postal area, not this district. Sectors by ZIP are held back until the source table is corrected.');
-    } else body += notHeld('Licenses and permits', pl.market === 'PHL' ? (pl.recErr === 'no_rule' ? 'this corridor has no address rule yet (its line is not drawn on a named Philadelphia street); open the district or tap Here for a circle' : `the Philadelphia address records are not on this device${pl.recErr ? ' (' + whyFail({ message: pl.recErr }) + ')' : ''}; save them in Data status`) : 'not held for this market');
+    } else if (pl.mk) body += mkPermits(pl);
+    else if (pl.mkErr && pl.mkErr !== 'not_held') body += notHeld('Mecklenburg County permits', `the Mecklenburg records file is not on this device (${whyFail({ message: pl.mkErr })}); save NC in Data status`);
+    else body += notHeld('Licenses and permits', pl.market === 'PHL' ? (pl.recErr === 'no_rule' ? 'this corridor has no address rule yet (its line is not drawn on a named Philadelphia street); open the district or tap Here for a circle' : `the Philadelphia address records are not on this device${pl.recErr ? ' (' + whyFail({ message: pl.recErr }) + ')' : ''}; save them in Data status`) : 'not held for this market');
     return sec('open', "What's opening and closing", body);
   }
 
@@ -788,6 +853,8 @@
         + `<tr><th>Share of filers, low and high bands</th><td colspan="4">${W.irs_low !== null ? pct1(W.irs_low) : '–'} low · ${W.irs_high !== null ? pct1(W.irs_high) : '–'} high <span class="muted small">(2022)</span></td></tr>`
         + `<tr><th>SBA 7(a) and 504 loans by fiscal year</th><td colspan="4">${Object.keys(fy).sort().map(y => `FY${String(y).slice(2)}: <b>${fy[y][0]}</b>`).join(' · ') || 'none since FY2020'}</td></tr>`);
     }
+    if (pl.mk) body += mkMoney(pl);
+    else if (pl.mkErr && pl.mkErr !== 'not_held') body += notHeld('Mecklenburg County property', `the Mecklenburg records file is not on this device (${whyFail({ message: pl.mkErr })}); save NC in Data status`);
     if (!body) body = notHeld('Property and lending', pl.market === 'PHL' ? 'the Philadelphia address records are not on this device, or this corridor has no address rule; ZIP cards carry SBA lending' : pl.market === 'NJ' ? 'NJ property and sales records are phase 3; SBA lending is on the ZIP card' : 'not held for this market; SBA lending is on the ZIP card');
     body += note('Home value and rent trend: later phase.');
     return sec('money', 'Property and money', body);
@@ -1093,7 +1160,7 @@
 
   // ---------------------------------------------------------------- data status
   const FILES_COMMON = ['places_meta.json.gz', 'places_areas.json.gz', 'places_counties.json.gz', 'places_phl.json.gz', 'places_zips.json.gz'].concat(PTS, ['places_pts_pn.json.gz', 'places_food_zips.json.gz', 'places_transit.json.gz', 'places_countycard.json.gz', 'places_zipx.json.gz']);
-  const stateFiles = (st) => [`places_tracts_${st}.json.gz`, `places_geo_${st}.json.gz`, `places_jobs_${st}.json.gz`, `places_food_${st}.json.gz`, `places_zgeo_${st}.json.gz`];
+  const stateFiles = (st) => [`places_tracts_${st}.json.gz`, `places_geo_${st}.json.gz`, `places_jobs_${st}.json.gz`, `places_food_${st}.json.gz`, `places_zgeo_${st}.json.gz`].concat(st === 'NC' ? ['places_recs_NC.json.gz'] : []);
   const HOME_FILES = () => FILES_COMMON.concat(HOME.flatMap(stateFiles));
   /** saved state of one file against the list Drive holds now: 'current', 'older' (a newer file is in Drive) or 'missing' */
   async function fileState(f) {
@@ -1276,7 +1343,7 @@
     if (d.kind === 'zip') pl = await fromZip(d.zip);
     else { let area = null; if (d.area) area = (await areasFile()).find(x => x.id === d.area.id) || null;
       pl = await fromTracts({ kind: d.kind, id: d.id, name: d.name, tracts: area ? area.tracts : d.tracts, area, radius: d.radius, center: d.center }); }
-    await attachRecords(pl); return pl;
+    await attachRecords(pl); await attachMeck(pl); return pl;
   }
   async function showCompare() {
     if (P.meeting || P.pins.length < 2) return;
