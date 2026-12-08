@@ -71,3 +71,7 @@ what's opening and closing, property and money, food access and a small health s
 - 1.10.1: storefronts for any metro on demand. `CALL national_insights.fg_osm_add_metro(name, west, south, east, north)` appends that box's
   OpenStreetMap places (same categories as the corridor build) to `fg_osm_pois`; the backend needs no change. Charlotte metro loaded Dec 8
   (8,629 places). Empty storefront tiles saved on a device are asked again after a day, so a newly loaded metro shows up.
+- 1.11.0: SBA 7(a) borrower pins outside the mailing list (blue diamonds, "SBA borrower" pill, no mail status). They travel in the same
+  Drive area tiles as the Charlotte layer (`sba` items: business name, address, loan years, NAICS description; business type
+  INDIVIDUAL dropped). Charlotte metro (11 counties) loaded Dec 8: 2,230 businesses, 2,467 loans. Any metro whose borrower addresses
+  have been through the Census geocoder (12 footprint states + SC) can be added the same way.

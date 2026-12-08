@@ -4,7 +4,7 @@
    Storefronts come from the backend in 0.02° tiles (OSM via BigQuery) and are cached on the device.
    Captures and plans live in BigQuery via the Apps Script backend; captures wait in IndexedDB until sent. */
 'use strict';
-const APP_VERSION = '1.10.1';
+const APP_VERSION = '1.11.0';
 const TZ = 'America/New_York';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -179,8 +179,8 @@ async function loadTile(k) {
   const p = (async () => {
     const t = (XT.idx && XT.idx.tiles && XT.idx.tiles[k]) ? await loadExtraTile(k)
       : await openBox(await fetchJson('tiles/' + k + '.enc?v=' + S.ref.built));
-    const added = { lens: [], cor: [], terr: [] };
-    for (const kind of ['lens', 'cor', 'terr']) for (const it of t[kind] || []) {
+    const added = { lens: [], cor: [], terr: [], sba: [] };
+    for (const kind of ['lens', 'cor', 'terr', 'sba']) for (const it of t[kind] || []) {
       if (S.ids.has(it.id)) continue; S.ids.add(it.id); S.ref[kind].push(it); added[kind].push(it);
     }
     S.tilesLoaded.add(k);
@@ -247,6 +247,7 @@ function locate(lat, lon) {
   w.terr = R.terr.find(t => t.zone !== 'Pass-through' && inBox(lon, lat, bboxOf(t.g)) && inGeom(lon, lat, t.g))
     || R.terr.find(t => inBox(lon, lat, bboxOf(t.g)) && inGeom(lon, lat, t.g)) || null;
   w.near = R.biz.map(b => ({ b, d: meters(lat, lon, b.lat, b.lon) })).sort((a, b) => a.d - b.d).slice(0, 5);
+  w.sba = (R.sba || []).map(b => ({ b, d: meters(lat, lon, b.lat, b.lon) })).filter(x => x.d < 3000).sort((a, b) => a.d - b.d).slice(0, 5);
   w.shops = [...S.pois.values()].map(p => ({ p, d: meters(lat, lon, p.lat, p.lon) })).filter(x => x.d < 250).sort((a, b) => a.d - b.d).slice(0, 8);
   w.area = w.cor ? w.cor.name : (w.lens ? w.lens.place : (w.terr ? w.terr.area_name : 'Outside the mapped territory'));
   w.market = w.terr ? w.terr.market : (w.lens ? w.lens.market : '');
@@ -304,6 +305,9 @@ function renderWhere() {
   const near = w.near.filter(n => n.d < 3000).slice(0, 3);
   $('#whereNear').innerHTML = near.length ? `<div class="eyebrow" style="margin-top:4px">Nearest borrower businesses</div>` + near.map(n =>
     `<button data-biz="${esc(n.b.ref)}"><span><b>${esc(n.b.name)}</b><br><small>${esc(n.b.address)}, ${esc(n.b.city)} · ${fmtDist(n.d)}</small></span>${mailPill(n.b)}</button>`).join('') : '';
+  const sb = (w.sba || []).slice(0, 3);
+  if (sb.length) $('#whereNear').insertAdjacentHTML('beforeend', `<div class="eyebrow" style="margin-top:8px">Nearest SBA borrowers <span class="muted">(SBA 7(a) loans since 2020; not our mailing list)</span></div>` + sb.map(n =>
+    `<button data-sba="${esc(n.b.id)}"><span><b>${esc(n.b.name)}</b><br><small>${esc(n.b.kind || '')}${n.b.kind ? ' · ' : ''}${esc(n.b.address)}, ${esc(n.b.city)} · ${esc(sbaYears(n.b))} · ${fmtDist(n.d)}</small></span>${sbaPill()}</button>`).join(''));
   $('#whereShops').innerHTML = w.shops.length ? `<div class="eyebrow" style="margin-top:8px">Storefronts right here</div>` + w.shops.map(s =>
     `<button data-poi="${esc(s.p.id)}"><span><b>${esc(s.p.name)}</b><br><small>${esc(CAT(s.p.cat))}${s.p.addr ? ' · ' + esc(s.p.addr) : ''} · ${fmtDist(s.d)}</small></span><span class="pill">${esc(CAT(s.p.cat))}</span></button>`).join('')
     : (S.cfg.url ? '' : '');
@@ -421,11 +425,13 @@ function openCapture(kind, preset) {
   let opts = `<option value="">None / not a specific business</option>`;
   if (shops.length) opts += `<optgroup label="Storefronts here">` + shops.map(s => `<option value="${esc(s.p.id)}">${esc(s.p.name)} (${fmtDist(s.d)})</option>`).join('') + `</optgroup>`;
   if (near.length) opts += `<optgroup label="Borrower businesses">` + near.map(n => `<option value="${esc(n.b.ref)}">${esc(n.b.name)} (${fmtDist(n.d)})</option>`).join('') + `</optgroup>`;
+  const sbaNear = (w && w.sba ? w.sba : []).filter(n => n.d < 1500);
+  if (sbaNear.length) opts += `<optgroup label="SBA borrowers (not mailed)">` + sbaNear.map(n => `<option value="${esc(n.b.id)}">${esc(n.b.name)} (${fmtDist(n.d)})</option>`).join('') + `</optgroup>`;
   opts += `<option value="__other">Another business (type it)</option>`;
   sel.innerHTML = opts;
   if (preset) {
     if (![...sel.options].some(o => o.value === preset)) {
-      const nm = preset.startsWith('osm:') ? (S.pois.get(preset) || {}).name : (S.ref.biz.find(x => x.ref === preset) || {}).name;
+      const nm = preset.startsWith('osm:') ? (S.pois.get(preset) || {}).name : preset.startsWith('sba:') ? ((S.ref.sba || []).find(x => x.id === preset) || {}).name : (S.ref.biz.find(x => x.ref === preset) || {}).name;
       sel.insertAdjacentHTML('afterbegin', `<option value="${esc(preset)}">${esc(nm || preset)}</option>`);
     }
     sel.value = preset;
@@ -483,6 +489,7 @@ function resolveBiz(v, other) {
   if (v === '__other') return { ref: null, name: (other || '').trim() || null };
   if (!v) return { ref: null, name: null };
   if (v.startsWith('osm:')) { const p = S.pois.get(v); return { ref: v, name: p ? p.name : null }; }
+  if (v.startsWith('sba:')) { const b = (S.ref.sba || []).find(x => x.id === v); return { ref: v, name: b ? b.name : null }; }
   const b = S.ref.biz.find(x => x.ref === v); return { ref: b ? b.ref : v, name: b ? b.name : null };
 }
 async function saveCapture() {
@@ -974,14 +981,14 @@ function initMap() {
   L.control.zoom({ position: 'bottomleft' }).addTo(m);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(m);
   const R = S.ref, Ly = S.layers;
-  ['terr', 'lens', 'cor', 'walks', 'biz', 'pois', 'plan', 'caps'].forEach(k => Ly[k] = L.layerGroup());
+  ['terr', 'lens', 'cor', 'walks', 'biz', 'sba', 'pois', 'plan', 'caps'].forEach(k => Ly[k] = L.layerGroup());
   R.walks.forEach(w => L.polyline(ll(w.g), { color: WALK_COLORS[w.walk] || '#E8590C', weight: 6, opacity: .9 })
     .bindPopup(`<b>${esc(w.walk)}. ${esc(w.name)}</b><br>${esc(w.length_mi)} mi · ~${esc(w.est_minutes)} min<br><i>${esc(w.question)}</i>`).addTo(Ly.walks));
   R.biz.forEach(b => L.circleMarker([b.lat, b.lon], { radius: 7, color: '#fff', weight: 2, fillColor: b.mailed === 'yes' ? '#2F7D4F' : b.mailed === 'printed' ? '#B7791F' : '#888', fillOpacity: 1 })
     .on('click', () => openBiz(b.ref)).addTo(Ly.biz));
-  addRefToMap({ lens: R.lens, cor: R.cor, terr: R.terr });
+  addRefToMap({ lens: R.lens, cor: R.cor, terr: R.terr, sba: R.sba || [] });
   addPoisToMap([...S.pois.values()]);
-  ['terr', 'lens', 'cor', 'walks', 'biz', 'plan', 'caps'].forEach(k => { const cb = $(`[data-layer=${k}]`); if (cb && cb.checked) Ly[k].addTo(m); });
+  ['terr', 'lens', 'cor', 'walks', 'biz', 'sba', 'plan', 'caps'].forEach(k => { const cb = $(`[data-layer=${k}]`); if (cb && cb.checked) Ly[k].addTo(m); });
   $$('[data-layer]').forEach(cb => cb.onchange = () => { if (cb.dataset.layer === 'pois') return syncPoiLayer(); cb.checked ? Ly[cb.dataset.layer].addTo(m) : m.removeLayer(Ly[cb.dataset.layer]); });
   m.on('zoomend', syncPoiLayer);
   m.on('moveend', onMapMove);
@@ -996,9 +1003,24 @@ function addRefToMap(a) {
   (a.terr || []).forEach(t => L.polygon(ll(t.g), { color: t.zone === 'Walk' ? '#B45309' : t.zone === 'Drive' ? '#0E7490' : '#9CA3AF', weight: 1, fillOpacity: t.zone === 'Walk' ? .14 : .05 })
     .bindPopup(`<b>${esc(t.area_name)}</b><br>${esc(t.how_to_work)}`).addTo(Ly.terr));
   (a.lens || []).forEach(t => L.polygon(ll(t.g), { color: TAG_COLORS[t.t1] || '#999', weight: .8, fillOpacity: .13 })
-    .bindPopup(`<b>${esc(t.place)}</b><br><b>${esc(t.t1)}</b>: ${esc(t.p1)}${t.t2 ? `<br><b>${esc(t.t2)}</b>: ${esc(t.p2)}` : ''}`).addTo(Ly.lens));
+    .bindPopup(`<b>${esc(t.place)}</b>${t.t1 ? `<br><b>${esc(t.t1)}</b>: ${esc(t.p1)}` : ''}${t.t2 ? `<br><b>${esc(t.t2)}</b>: ${esc(t.p2)}` : ''}`).addTo(Ly.lens));
   (a.cor || []).forEach(c => L.polygon(ll(c.g), { color: '#1E3A5F', weight: 2, fillOpacity: .04, dashArray: '4 4' })
-    .bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.headline)}<br><small>${esc(c.wave)} · ${esc(c.mailed)}</small>`).addTo(Ly.cor));
+    .bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.headline)}<br><small>${esc(c.wave)} · ${esc(c.mailed || 'not mailed')}</small>`).addTo(Ly.cor));
+  // SBA 7(a) borrowers (outside the mailing list): a blue diamond, never the green/amber/grey mail-status circle
+  (a.sba || []).forEach(b => L.marker([b.lat, b.lon], { icon: SBA_ICON, title: b.name }).on('click', () => openSba(b.id)).addTo(Ly.sba));
+}
+const SBA_ICON = (typeof L !== 'undefined') ? L.divIcon({ className: 'sba-pin', html: '<i></i>', iconSize: [12, 12] }) : null;
+const sbaYears = (b) => b.yrs.length > 1 ? 'loans ' + b.yrs.join(', ') : 'loan ' + b.yrs[0];
+const sbaPill = () => `<span class="pill sba">SBA borrower</span>`;
+function openSba(id) {
+  const b = (S.ref.sba || []).find(x => x.id === id); if (!b) return;
+  const d = S.pos ? fmtDist(meters(S.pos.lat, S.pos.lon, b.lat, b.lon)) + ' away · ' : '';
+  $('#infoTitle').textContent = b.name;
+  $('#infoBody').innerHTML = `<p>${esc(b.address)}, ${esc(b.city)} ${esc(b.state)} ${esc(b.zip)}<br><small class="muted">${d}${esc(b.kind || 'kind of business not recorded')}</small></p>
+    <p>${sbaPill()} <span class="small">SBA 7(a) ${esc(sbaYears(b))} (SBA loan file, Sept 30, 2026). Not on the B+W mailing list: no letter has gone out.</span></p>
+    ${capsFor(id)}${actionsHtml(b.lat, b.lon)}`;
+  wireActions({ ref: id, name: b.name, address: b.address, city: b.city, state: b.state, zip: b.zip, tag: 'SBA 7(a) borrower, ' + sbaYears(b) });
+  $('#info').hidden = false;
 }
 function addPoisToMap(list) {
   if (!S.map) return;
@@ -1074,6 +1096,8 @@ function renderSearch(q, tok, state) {
   const byDist = (a, b) => (a.d ?? 1e12) - (b.d ?? 1e12);
   const biz = S.ref.biz.filter(b => hasAll([b.name, b.address, b.city, b.ref].join(' ')))
     .map(b => ({ b, d: dist(b.lat, b.lon) })).sort(byDist).slice(0, 10);
+  const sbaHits = (S.ref.sba || []).filter(b => hasAll([b.name, b.address, b.city, b.kind].join(' ')))
+    .map(b => ({ b, d: dist(b.lat, b.lon) })).sort(byDist).slice(0, 10);
   const remote = state === 'done' ? (S._remoteIds || new Set()) : new Set();
   const shops = [...S.pois.values()].filter(p => remote.has(p.id) || hasAll([p.name, p.addr, p.city, p.cat, CAT(p.cat)].join(' ')))
     .map(p => ({ p, d: dist(p.lat, p.lon) })).sort(byDist).slice(0, 30);
@@ -1090,6 +1114,7 @@ function renderSearch(q, tok, state) {
   const html =
     (shops.length ? `<div class="eyebrow" style="margin-top:8px">Storefronts${S.pos ? ', nearest first' : ''}</div>` + shops.map(s => `<div class="item" data-poi="${esc(s.p.id)}"><span class="txt"><b>${esc(s.p.name)}</b><div><small>${esc(CAT(s.p.cat))}${s.p.addr ? ' · ' + esc(s.p.addr) : ''}${s.p.city ? ', ' + esc(s.p.city) : ''}${dtxt(s.d)}</small></div></span><span class="pill" data-mapto="${esc(s.p.id)}">Map</span></div>`).join('') : '')
     + (biz.length ? `<div class="eyebrow" style="margin-top:8px">Borrower businesses</div>` + biz.map(x => `<div class="item" data-biz="${esc(x.b.ref)}"><span class="txt"><b>${esc(x.b.name)}</b><div><small>${esc(x.b.address)}, ${esc(x.b.city)} ${esc(x.b.state)}${dtxt(x.d)}</small></div></span>${mailPill(x.b)}</div>`).join('') : '')
+    + (sbaHits.length ? `<div class="eyebrow" style="margin-top:8px">SBA borrowers <span class="muted">(not our mailing list)</span></div>` + sbaHits.map(x => `<div class="item" data-sba="${esc(x.b.id)}"><span class="txt"><b>${esc(x.b.name)}</b><div><small>${esc(x.b.kind || '')}${x.b.kind ? ' · ' : ''}${esc(x.b.address)}, ${esc(x.b.city)} ${esc(x.b.state)} · ${esc(sbaYears(x.b))}${dtxt(x.d)}</small></div></span>${sbaPill()}</div>`).join('') : '')
     + (S._areaHits.length ? `<div class="eyebrow" style="margin-top:8px">Areas</div>` + S._areaHits.map((a, i) => `<div class="item" data-area="${i}"><span class="txt"><b>${esc(a.name)}</b><div><small>${esc(a.sub)}</small></div></span><span class="pill">Map</span></div>`).join('') : '');
   $('#bizResults').innerHTML = status + (html || (state === 'loading' ? '' : '<p class="muted small">Nothing matches. Try one word from the name, or the street. For anything not listed, use ＋ and type it in.</p>'));
   $$('#bizResults [data-area]').forEach(el => el.onclick = () => {
@@ -1159,6 +1184,7 @@ function bindUI() {
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-biz]'); if (b) { closeSheets(); openBiz(b.dataset.biz); return; }
     const p = e.target.closest('[data-poi]'); if (p) { closeSheets(); openPoi(p.dataset.poi); return; }
+    const sx = e.target.closest('[data-sba]'); if (sx) { closeSheets(); openSba(sx.dataset.sba); return; }
     const ed = e.target.closest('[data-edit]'); if (ed) { closeSheets(); openEditor(ed.dataset.edit); }
   });
   $('#locateBtn').onclick = () => { if (S.pos && S.map) S.map.setView([S.pos.lat, S.pos.lon], 17); else startGps(); };
@@ -1181,7 +1207,7 @@ function bindUI() {
 }
 
 async function start(index) {
-  S.ref = Object.assign({ lens: [], cor: [], terr: [] }, index);
+  S.ref = Object.assign({ lens: [], cor: [], terr: [], sba: [] }, index);
   S.ref.tileSet = new Set(index.tiles || []);
   if (index.backend_url) { S.cfg.url = index.backend_url; ls.set('cfg', JSON.stringify(S.cfg)); }
   $('#lock').hidden = true; $('#app').hidden = false;

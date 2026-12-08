@@ -196,3 +196,7 @@ audio{width:100%;margin-top:8px}
 .fwplan .seg2 button.on,.fwplan .seg5 button.on{background:var(--ink);color:var(--onInk);border-color:var(--ink)}
 .fwplan .usd{width:90px;min-height:44px}
 .fwplan{padding-bottom:76px}
+/* SBA 7(a) borrowers outside the mailing list (1.11.0): blue diamond pins and a blue pill, never a mail-status colour */
+.pill.sba{background:color-mix(in srgb,#2563EB 14%,transparent);color:#1D4ED8}
+.sba-pin{background:none;border:0}
+.sba-pin i{display:block;width:10px;height:10px;margin:1px;background:#2563EB;border:2px solid #fff;box-sizing:border-box;transform:rotate(45deg);box-shadow:0 0 0 1px rgba(0,0,0,.3)}
